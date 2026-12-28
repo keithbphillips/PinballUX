@@ -5,3 +5,5 @@ PyQt6>=6.4.0
 pygame>=2.1.0
 sqlalchemy>=1.4,<2.1
 olefile>=0.46
+# CA certificates for downloads: the bundled OpenSSL only knows Ubuntu's certificate path
+certifi

@@ -38,7 +38,7 @@ For help and information: https://x.com/PinballUX
 
 ```bash
 # Download the latest package and installer
-wget https://github.com/keithbphillips/PinballUX/releases/latest/download/pinballux_0.7.1-1_all.deb
+wget https://github.com/keithbphillips/PinballUX/releases/latest/download/pinballux_0.7.2-1_all.deb
 wget https://raw.githubusercontent.com/keithbphillips/PinballUX/main/install.sh
 chmod +x install.sh
 
@@ -50,10 +50,10 @@ Or install manually:
 ```bash
 # Using gdebi (recommended — handles dependencies automatically)
 sudo apt install gdebi-core
-sudo gdebi pinballux_0.7.1-1_all.deb
+sudo gdebi pinballux_0.7.2-1_all.deb
 
 # Or using dpkg + apt
-sudo dpkg -i pinballux_0.7.1-1_all.deb
+sudo dpkg -i pinballux_0.7.2-1_all.deb
 sudo apt-get install -f -y
 ```
 
@@ -75,7 +75,7 @@ chmod +x PinballUX-*-x86_64.AppImage
 ./PinballUX-*-x86_64.AppImage                   # start the frontend
 ```
 
-In the Setup tool, set your **Table Directory** and **Media Directory** (the defaults under `/opt/pinballux` are for the .deb install). VPinball Standalone is not bundled: point Setup at an existing `VPinballX_GL`, or let it download VPinball into `~/.local/opt/vpinball`.
+In the Setup tool, set your **Table Directory** and **Media Directory** (the defaults under `/opt/pinballux` are for the .deb install). VPinball Standalone is not bundled: point Setup at an existing `VPinballX_GL`, or let it download VPinball (into `~/.local/opt/vpinball` unless you pick another folder under **Install to**).
 
 ### Raspberry Pi 5 (Raspberry Pi OS)
 
@@ -226,7 +226,7 @@ python setup_gui.py
 - **Download VPinball**: Automatically download and install VPinball from GitHub releases
   - Pre-populated download URL (can be updated to latest release)
   - Downloads, extracts zip and tar files automatically
-  - Installs to `vpinball/` directory in project root
+  - Choose the folder with **Install to** (default: `vpinball/` in the install directory, or `~/.local/opt/vpinball` for the AppImage)
   - Automatically updates executable path after installation
 
 **Keyboard Tab**
