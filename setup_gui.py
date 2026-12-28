@@ -8,6 +8,8 @@ import sys
 import os
 from pathlib import Path
 from typing import Dict, Optional
+import ssl
+import tempfile
 import urllib.request
 import zipfile
 import tarfile
@@ -30,8 +32,10 @@ sys.path.insert(0, project_root)
 # Handle both development and installed import paths
 try:
     from pinballux.src.core.config import Config, MonitorConfig
+    from pinballux.src.core.process_env import clean_child_environment
 except ModuleNotFoundError:
     from src.core.config import Config, MonitorConfig
+    from src.core.process_env import clean_child_environment
 import pygame
 import shutil
 from datetime import datetime
@@ -588,8 +592,9 @@ class JoystickButton(QPushButton):
 
         # Initialize pygame for joystick
         try:
-            if not pygame.get_init():
-                pygame.init()
+            # Only what joysticks need: pygame.init() would also open an SDL audio device, which in
+            # the AppImage mixes the host's and the bundled PulseAudio libraries and leaks ~1 GB/s
+            pygame.display.init()
             pygame.joystick.init()
             if pygame.joystick.get_count() > 0:
                 self.joystick = pygame.joystick.Joystick(0)
@@ -1116,6 +1121,29 @@ class DisplayConfigTab(QWidget):
         self.screenres_manager.write_screen_config(screenres_configs, self.screens)
 
 
+def download_ssl_context() -> ssl.SSLContext:
+    """TLS settings for downloads: the system's CA certificates plus certifi's, if present.
+
+    The AppImage's OpenSSL looks for certificates where Ubuntu keeps them (/usr/lib/ssl);
+    Arch, Fedora and others don't have that folder, so the AppImage bundles certifi.
+    """
+    context = ssl.create_default_context()
+    try:
+        import certifi
+        context.load_verify_locations(cafile=certifi.where())
+    except (ImportError, OSError):
+        pass  # not bundled (.deb/source installs): system certificates only
+    return context
+
+
+def is_writable_dir(path: Path) -> bool:
+    """Whether path is a folder we can write to, or one we could create."""
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path.is_dir() and os.access(path, os.W_OK | os.X_OK)
+
+
 class VPinballDownloadThread(QThread):
     """Thread for downloading and extracting VPinball"""
     progress = pyqtSignal(str)
@@ -1127,58 +1155,60 @@ class VPinballDownloadThread(QThread):
         self.dest_dir = dest_dir
 
     def run(self):
+        work_dir = None
         try:
             # Create destination directory
             self.dest_dir.mkdir(parents=True, exist_ok=True)
 
-            # Download file
-            zip_path = self.dest_dir / "vpinball.zip"
+            # Download and unpack in a private subfolder: the destination is chosen by the
+            # user and may contain archives of their own that must not be touched
+            work_dir = Path(tempfile.mkdtemp(prefix=".pinballux-download-", dir=self.dest_dir))
+            zip_path = work_dir / "vpinball.zip"
             self.progress.emit("Downloading VPinball...")
-
-            def report_hook(block_num, block_size, total_size):
-                if total_size > 0:
-                    percent = int((block_num * block_size / total_size) * 100)
-                    self.progress.emit(f"Downloading: {percent}%")
-
-            urllib.request.urlretrieve(self.url, zip_path, reporthook=report_hook)
+            self._download(zip_path)
             self.progress.emit("Download complete!")
 
             # Extract zip
             self.progress.emit("Extracting zip file...")
+            unpacked = work_dir / "unpacked"
             with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-                zip_ref.extractall(self.dest_dir)
-            self.progress.emit("Zip extracted!")
+                zip_ref.extractall(unpacked)
 
-            # Find and extract tar file (check for various tar formats)
-            tar_patterns = ["*.tar", "*.tar.gz", "*.tar.bz2", "*.tgz"]
-            tar_path = None
-            for pattern in tar_patterns:
-                tar_files = list(self.dest_dir.glob(pattern))
+                # The release zip normally holds a single tar file with the actual program
+                tar_files = [p for pattern in ("*.tar", "*.tar.gz", "*.tar.bz2", "*.tar.xz", "*.tgz")
+                             for p in sorted(unpacked.glob(pattern))]
                 if tar_files:
-                    tar_path = tar_files[0]
-                    break
-
-            if tar_path:
-                self.progress.emit(f"Found tar file: {tar_path.name}")
-                self.progress.emit(f"Extracting to {self.dest_dir}...")
-                with tarfile.open(tar_path, 'r:*') as tar_ref:
-                    tar_ref.extractall(self.dest_dir)
-                self.progress.emit("Tar extracted!")
-
-                # Clean up tar file
-                tar_path.unlink()
-                self.progress.emit(f"Cleaned up {tar_path.name}")
-            else:
-                self.progress.emit("No tar file found in zip")
-
-            # Clean up zip file
-            zip_path.unlink()
-            self.progress.emit("Cleaned up zip file")
+                    self.progress.emit(f"Extracting {tar_files[0].name} to {self.dest_dir}...")
+                    with tarfile.open(tar_files[0], 'r:*') as tar_ref:
+                        tar_ref.extractall(self.dest_dir)
+                else:
+                    self.progress.emit(f"Extracting to {self.dest_dir}...")
+                    zip_ref.extractall(self.dest_dir)
 
             self.finished.emit(True, f"✓ VPinball installed successfully to {self.dest_dir}")
 
         except Exception as e:
             self.finished.emit(False, f"Error: {str(e)}")
+        finally:
+            if work_dir is not None:
+                shutil.rmtree(work_dir, ignore_errors=True)
+
+    def _download(self, target: Path):
+        """Download self.url to target, reporting each percent once."""
+        with urllib.request.urlopen(self.url, context=download_ssl_context(), timeout=60) as response, \
+                open(target, 'wb') as out:
+            total = int(response.headers.get('Content-Length') or 0)
+            done = 0
+            last_percent = -1
+            while chunk := response.read(256 * 1024):
+                out.write(chunk)
+                done += len(chunk)
+                percent = done * 100 // total if total else -1
+                if percent != last_percent:
+                    last_percent = percent
+                    self.progress.emit(f"Downloading: {percent}%")
+        if total and done != total:
+            raise OSError(f"Download incomplete ({done} of {total} bytes), please try again")
 
 
 class VPXConfigTab(QWidget):
@@ -1265,6 +1295,17 @@ class VPXConfigTab(QWidget):
         url_layout.addWidget(self.vpinball_url)
         download_layout.addLayout(url_layout)
 
+        # Install folder
+        install_layout = QHBoxLayout()
+        install_layout.addWidget(QLabel("Install to:"))
+        self.install_dir = QLineEdit(str(self._default_install_dir()))
+        self.install_dir.setToolTip("Folder VPinball is downloaded and extracted into")
+        install_layout.addWidget(self.install_dir)
+        browse_install = QPushButton("Browse...")
+        browse_install.clicked.connect(self.browse_install_dir)
+        install_layout.addWidget(browse_install)
+        download_layout.addLayout(install_layout)
+
         # Download button
         button_layout = QHBoxLayout()
         self.download_btn = QPushButton("Download and Install")
@@ -1316,22 +1357,43 @@ class VPXConfigTab(QWidget):
         if dir_path:
             self.media_dir.setText(dir_path)
 
-    def _get_vpinball_dest_dir(self) -> Path:
-        """Return the vpinball install directory.
+    def browse_install_dir(self):
+        """Browse for the folder VPinball is installed into"""
+        start = Path(self.install_dir.text()).expanduser()
+        while not start.is_dir() and start != start.parent:
+            start = start.parent
+        dir_path = QFileDialog.getExistingDirectory(self, "Select VPinball Install Folder", str(start))
+        if not dir_path:
+            return
+        folder = Path(dir_path)
+        # VPinball is many files: give it its own subfolder unless the chosen folder is
+        # empty or already holds a VPinball install
+        try:
+            if any(folder.iterdir()) and not (folder / "VPinballX_GL").exists():
+                folder = folder / "vpinball"
+        except OSError:
+            pass
+        self.install_dir.setText(str(folder))
 
-        When frozen (AppImage), __file__ resolves inside the read-only mount so
-        we derive the path from the configured executable path or a writable
-        user-local default instead.
+    def _default_install_dir(self) -> Path:
+        """Suggested VPinball install folder, always one the user can write to.
+
+        When frozen (AppImage), __file__ resolves inside the read-only mount, so the
+        configured executable's folder is used instead of the project folder. Both can be
+        under /opt/pinballux (the .deb layout and default config), which normal users
+        can't write to; then fall back to ~/.local/opt/vpinball.
         """
         is_frozen = (getattr(sys, 'frozen', False)
                      or hasattr(sys, '_MEIPASS')
                      or os.environ.get('APPIMAGE'))
         if is_frozen:
             exe_cfg = self.config.vpx.executable_path
-            if exe_cfg:
-                return Path(exe_cfg).parent
-            return Path.home() / ".local" / "opt" / "vpinball"
-        return Path(project_root) / "vpinball"
+            preferred = Path(exe_cfg).expanduser().parent if exe_cfg else None
+        else:
+            preferred = Path(project_root) / "vpinball"
+        if preferred and preferred.is_absolute() and is_writable_dir(preferred):
+            return preferred
+        return Path.home() / ".local" / "opt" / "vpinball"
 
     def download_vpinball(self):
         """Download and install VPinball"""
@@ -1341,7 +1403,15 @@ class VPXConfigTab(QWidget):
             return
 
         # Destination directory
-        dest_dir = self._get_vpinball_dest_dir()
+        install_dir = self.install_dir.text().strip()
+        dest_dir = Path(install_dir).expanduser()
+        if not install_dir or not dest_dir.is_absolute():
+            QMessageBox.warning(self, "Error", "Please enter the full path of the folder to install VPinball to")
+            return
+        if not is_writable_dir(dest_dir):
+            QMessageBox.warning(self, "Error", f"You don't have permission to write to:\n{dest_dir}\n\n"
+                                               "Please choose another folder.")
+            return
 
         # Confirm download
         reply = QMessageBox.question(
@@ -1375,8 +1445,7 @@ class VPXConfigTab(QWidget):
 
         if success:
             # Update executable path to the downloaded binary
-            dest_dir = self._get_vpinball_dest_dir()
-            exe_path = dest_dir / "VPinballX_GL"
+            exe_path = self.download_thread.dest_dir / "VPinballX_GL"
             if exe_path.exists():
                 self.exe_path.setText(str(exe_path))
                 self.download_log.append(f"Executable path updated to: {exe_path}")
@@ -1391,7 +1460,8 @@ class VPXConfigTab(QWidget):
                         [str(exe_path)],
                         timeout=5,
                         capture_output=True,
-                        text=True
+                        text=True,
+                        env=clean_child_environment()
                     )
 
                     # Check if VPinballX.ini was created
@@ -1410,6 +1480,8 @@ class VPXConfigTab(QWidget):
                 except Exception as e:
                     self.download_log.append(f"Note: Could not auto-launch VPinball: {e}")
                     self.download_log.append("Please run VPinball once manually to create VPinballX.ini")
+
+                message += "\n\nClick 'Save Configuration' to keep using it."
 
             QMessageBox.information(self, "Success", message)
         else:
@@ -1481,8 +1553,7 @@ class JoystickConfigTab(QWidget):
         # Joystick info
         info_label = QLabel()
         try:
-            if not pygame.get_init():
-                pygame.init()
+            pygame.display.init()  # not pygame.init(), see JoystickButton
             pygame.joystick.init()
 
             if pygame.joystick.get_count() > 0:

@@ -75,7 +75,7 @@ chmod +x PinballUX-*-x86_64.AppImage
 ./PinballUX-*-x86_64.AppImage                   # start the frontend
 ```
 
-In the Setup tool, set your **Table Directory** and **Media Directory** (the defaults under `/opt/pinballux` are for the .deb install). VPinball Standalone is not bundled: point Setup at an existing `VPinballX_GL`, or let it download VPinball into `~/.local/opt/vpinball`.
+In the Setup tool, set your **Table Directory** and **Media Directory** (the defaults under `/opt/pinballux` are for the .deb install). VPinball Standalone is not bundled: point Setup at an existing `VPinballX_GL`, or let it download VPinball (into `~/.local/opt/vpinball` unless you pick another folder under **Install to**).
 
 ### Install from Source
 
@@ -191,7 +191,7 @@ python setup_gui.py
 - **Download VPinball**: Automatically download and install VPinball from GitHub releases
   - Pre-populated download URL (can be updated to latest release)
   - Downloads, extracts zip and tar files automatically
-  - Installs to `vpinball/` directory in project root
+  - Choose the folder with **Install to** (default: `vpinball/` in the install directory, or `~/.local/opt/vpinball` for the AppImage)
   - Automatically updates executable path after installation
 
 **Keyboard Tab**

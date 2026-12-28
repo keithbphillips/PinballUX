@@ -138,8 +138,9 @@ class GameControllerManager:
     def get_joystick_info(self, joystick_index: int = 0) -> Optional[Dict[str, any]]:
         """Get information about the connected joystick"""
         try:
-            if not pygame.get_init():
-                pygame.init()
+            # Only what joysticks need: pygame.init() would also open an SDL audio device, which in
+            # the AppImage mixes the host's and the bundled PulseAudio libraries and leaks ~1 GB/s
+            pygame.display.init()
             pygame.joystick.init()
 
             if pygame.joystick.get_count() <= joystick_index:
