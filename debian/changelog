@@ -1,3 +1,14 @@
+pinballux (0.7.2-1) unstable; urgency=medium
+
+  * Setup no longer opens an unused audio device; in the AppImage this leaked
+    about 1 GB of memory per second until the system killed it (#36)
+  * AppImage: bundle CA certificates, so downloading VPinball works on Arch
+    and other distributions (#37)
+  * Setup: choose the folder VPinball is installed into; the default is always
+    writable, and archives already in that folder are left alone (#37)
+
+ -- Keith Phillips <keith@example.com>  Mon, 28 Dec 2026 12:02:39 -0600
+
 pinballux (0.7.1-1) unstable; urgency=medium
 
   * New: AppImage for any x86_64 Linux distribution (glibc 2.35+), with the
