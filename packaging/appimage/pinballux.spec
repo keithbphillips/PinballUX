@@ -20,6 +20,7 @@ shared_hiddenimports = [
     'src.core.application',
     'src.core.config',
     'src.core.logger',
+    'src.core.process_env',
     'src.core.single_instance',
     'src.core.vpx_launcher',
     'src.displays.backglass_display',
@@ -42,6 +43,7 @@ shared_hiddenimports = [
     'sqlalchemy.dialects.sqlite.pysqlite',
     'pygame',
     'olefile',
+    'certifi',
     'gamecontroller_manager',
     'dmd_position_calculator',
 ]

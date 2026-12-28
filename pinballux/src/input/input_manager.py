@@ -133,7 +133,10 @@ class InputManager(QObject):
     def _initialize_pygame(self):
         """Initialize pygame for joystick support"""
         try:
-            pygame.init()
+            # Only what joysticks need: pygame.init() would also open an SDL audio device, which in
+            # the AppImage mixes the host's and the bundled PulseAudio libraries and leaks ~1 GB/s
+            # (the display module provides the event queue).
+            pygame.display.init()
             pygame.joystick.init()
 
             self._init_joysticks()
